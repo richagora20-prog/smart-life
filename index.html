@@ -1887,5 +1887,81 @@ fxDB.then(db => {
   };
 });
 </script>
+<script>
+/* COMPARTIR */
+const shNorm = t => String(t || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const shClave = p => [p.name, p.brand, p.format].map(shNorm).join('|');
+async function shEnviar(prods, recetas, nombre) {
+  const usadas = new Set(prods.flatMap(p => (p.prices || []).map(x => x.storeId)));
+  const fotos = {};
+  [...prods, ...recetas].forEach(x => { if (fxFotos[x.id]) fotos[x.id] = fxFotos[x.id]; });
+  const texto = JSON.stringify({ tipo: 'smartlife-compartir', stores: state.stores.filter(s => usadas.has(s.id)), products: prods, recipes: recetas, fotos });
+  const archivo = new File([texto], nombre + '.txt', { type: 'text/plain' });
+  if (navigator.canShare?.({ files: [archivo] })) {
+    try { await navigator.share({ files: [archivo] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(archivo), a = document.createElement('a');
+  a.href = url; a.download = archivo.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  showToast('Guardado en Descargas: envíalo desde ahí');
+}
+function shReceta(id) {
+  const r = state.recipes.find(x => x.id === id);
+  const ids = new Set(r.ingredients.map(g => g.productId));
+  shEnviar(state.products.filter(p => ids.has(p.id)), [r], 'receta-' + (shNorm(r.name).replace(/[^a-z0-9]+/g, '-') || 'smartlife'));
+}
+async function shImportar(input) {
+  const file = input.files[0]; if (!file) return;
+  let d;
+  try {
+    d = JSON.parse(await file.text(), (k, v) => typeof v === 'string' ? v.replace(/[<>"`]/g, '') : v);
+    if (d.tipo !== 'smartlife-compartir' || !Array.isArray(d.products)) throw 0;
+  } catch (e) { return alert('Ese archivo no es una receta ni una lista compartida.'); }
+  if (!confirm(`Se añadirán hasta ${d.products.length} productos y ${d.recipes.length} recetas. No se borra nada. ¿Continuar?`)) return;
+  const nuevoId = (pref, lista, id) => /^[\w-]+$/.test(id) && !lista.some(x => x.id === id) ? id : pref + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+  const tiendas = {}, prods = {}, fotos = [];
+  let np = 0, nr = 0;
+  d.stores.forEach(s => {
+    let mia = state.stores.find(x => shNorm(x.name) === shNorm(s.name));
+    if (!mia) { mia = { ...s, id: nuevoId('st-', state.stores, s.id) }; state.stores.push(mia); }
+    tiendas[s.id] = mia.id;
+  });
+  const anadirFoto = (origen, destino) => { const f = d.fotos?.[origen]; if (!fxFotos[destino] && String(f).startsWith('data:image/')) fotos.push([destino, f]); };
+  d.products.forEach(p => {
+    const precios = (p.prices || []).filter(x => tiendas[x.storeId]).map(x => ({ ...x, price: Number(x.price) || 0, storeId: tiendas[x.storeId] }));
+    let mio = state.products.find(x => shClave(x) === shClave(p));
+    if (mio) precios.forEach(x => { if (!mio.prices.some(y => y.storeId === x.storeId)) mio.prices.push(x); });
+    else { mio = { ...p, id: nuevoId('p-', state.products, p.id), prices: precios }; state.products.push(mio); np++; }
+    prods[p.id] = mio.id;
+    anadirFoto(p.id, mio.id);
+  });
+  d.recipes.forEach(r => {
+    if (state.recipes.some(x => shNorm(x.name) === shNorm(r.name))) return;
+    const copia = { ...r, id: nuevoId('rec-', state.recipes, r.id), servings: Number(r.servings) || 1, kcalPerServing: Number(r.kcalPerServing) || 0, ingredients: r.ingredients.filter(g => prods[g.productId]).map(g => ({ productId: prods[g.productId], qty: Number(g.qty) || 1 })) };
+    state.recipes.push(copia); nr++;
+    anadirFoto(r.id, copia.id);
+  });
+  saveState();
+  for (const [id, f] of fotos) await fxGuardar(id, f);
+  render();
+  alert(`Añadidos ${np} productos y ${nr} recetas. Lo que ya tenías no se ha cambiado.`);
+}
+const shImportBoton = `<label class="${BOTON} block text-center cursor-pointer">Importar compartido<input type="file" accept=".txt,.json" onchange="shImportar(this)" class="hidden"></label>`;
+const shRender = render;
+render = function () {
+  shRender();
+  const c = document.getElementById('app-content');
+  if (currentView === 'recetas') {
+    c.querySelectorAll('[onclick^="addRecipeToList"]').forEach(b => {
+      const id = b.getAttribute('onclick').split("'")[1];
+      b.parentNode.insertAdjacentHTML('beforeend', `<button class="block mt-3 text-sm font-bold text-brand-700" onclick="shReceta('${id}')">Compartir receta</button>`);
+    });
+    c.insertAdjacentHTML('afterbegin', shImportBoton);
+  }
+  if (currentView === 'productos' && prodTab === 'catalog') {
+    c.insertAdjacentHTML('afterbegin', `<button class="${BOTON}" onclick="shEnviar(state.products, [], 'productos-smartlife')">Compartir mis productos</button>` + shImportBoton);
+  }
+};
+</script>
 </body>
 </html>
