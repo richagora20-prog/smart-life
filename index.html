@@ -1025,8 +1025,7 @@
         const p = getProduct(i.productId);
         const st = getStore(i.storeId);
         return `• ${p ? p.name : ''} x${i.qty} (${st ? st.name : 'Pendiente'})`;
-      }).join('
-') || 'Lista vacía';
+      }).join('\n') || 'Lista vacía';
       const waUrl = 'https://wa.me/?text=' + encodeURIComponent(`Lista de la compra SMART LIFE:
 ${txt}`);
       openModal(`
@@ -1135,8 +1134,7 @@ ${txt}`);
         const price = getPriceFor(p, i.storeId) ?? 0;
         rows.push([p?.name || '', st?.name || 'Pendiente', i.qty, price, (price * i.qty).toFixed(2), i.selected ? 'Sí' : 'No', i.bought ? 'Sí' : 'No']);
       });
-      const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('
-');
+      const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
