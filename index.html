@@ -1757,5 +1757,135 @@ viewNutricion = function () {
   return nutriBase() + `<div class="${CAJA} mt-3"><label class="text-xs">Nivel de actividad</label><select class="${CAMPO}" onchange="state.config.activity=Number(this.value); saveState(); render()">${[[1.2,'Sedentario'],[1.375,'Ligero'],[1.55,'Moderado'],[1.725,'Alto']].map(([v,t]) => `<option value="${v}" ${state.config.activity == v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`;
 };
 </script>
+<script>
+/* FOTOS */
+const fxFotos = {};
+let fxPendiente;
+const fxDB = new Promise((ok, mal) => {
+  const q = indexedDB.open('smart_life_fotos', 1);
+  q.onupgradeneeded = () => q.result.createObjectStore('f');
+  q.onsuccess = () => ok(q.result);
+  q.onerror = () => mal(q.error);
+});
+async function fxGuardar(id, dato) {
+  try {
+    const tx = (await fxDB).transaction('f', 'readwrite');
+    if (dato) tx.objectStore('f').put(dato, id); else tx.objectStore('f').delete(id);
+    await new Promise((ok, mal) => { tx.oncomplete = ok; tx.onabort = () => mal(tx.error); });
+    if (dato) fxFotos[id] = dato; else delete fxFotos[id];
+    render();
+  } catch (e) { alert('No se ha podido guardar la foto.'); }
+}
+async function fxElegir(input) {
+  const f = input.files[0]; if (!f) return;
+  try {
+    const img = await createImageBitmap(f);
+    const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    fxPendiente = c.toDataURL('image/jpeg', 0.75);
+    const v = document.getElementById('fx-vista'); v.src = fxPendiente; v.hidden = false;
+  } catch (e) { alert('No se puede leer esa imagen.'); }
+}
+function fxCampo(id) {
+  fxPendiente = undefined;
+  return `<div class="my-3"><p class="text-xs font-bold mb-1">Foto</p><img id="fx-vista" src="${fxFotos[id] || ''}" ${fxFotos[id] ? '' : 'hidden'} style="max-height:160px;border-radius:12px"><input type="file" accept="image/*" onchange="fxElegir(this)" class="text-xs my-2 w-full"><button type="button" class="text-xs text-rose-600" onclick="fxPendiente=null; document.getElementById('fx-vista').hidden=true">Quitar foto</button></div>`;
+}
+function fxAntesDeBotones(html) {
+  const caja = document.getElementById('modal-box');
+  const boton = caja.querySelector('[onclick^="saveProduct"], [onclick^="guardarRec"]');
+  const fila = boton.parentNode === caja ? boton : boton.parentNode;
+  fila.insertAdjacentHTML('beforebegin', html);
+}
+
+const fxFormProd = openProductFormModal;
+openProductFormModal = function (id = null) { fxFormProd(id); fxAntesDeBotones(fxCampo(id)); };
+const fxSaveProd = saveProduct;
+saveProduct = function (id, today) {
+  const antes = new Set(state.products.map(p => p.id)), foto = fxPendiente;
+  fxSaveProd(id, today);
+  if (!document.getElementById('modal-root').classList.contains('hidden')) return;
+  const nuevo = id || state.products.find(p => !antes.has(p.id))?.id;
+  if (nuevo && foto !== undefined) fxGuardar(nuevo, foto);
+};
+
+const fxFormRec = formRec;
+formRec = function (i = -1) {
+  fxFormRec(i);
+  if (!state.products.length) return;
+  const r = state.recipes[i];
+  fxAntesDeBotones(`<p class="text-xs font-bold mb-1">Elaboración (un paso por línea)</p><textarea id="fx-pasos" rows="6" class="${CAMPO}">${esc(r?.pasos)}</textarea>` + fxCampo(r?.id));
+};
+const fxSaveRec = guardarRec;
+guardarRec = function (i) {
+  const pasos = document.getElementById('fx-pasos').value.trim(), foto = fxPendiente;
+  const antes = state.recipes[i];
+  const total = state.recipes.length;
+  fxSaveRec(i);
+  const r = i < 0 ? (state.recipes.length > total && state.recipes[total]) : (state.recipes[i] !== antes && state.recipes[i]);
+  if (!r) return;
+  r.pasos = pasos; saveState(); render();
+  if (foto !== undefined) fxGuardar(r.id, foto);
+};
+
+function fxPintar() {
+  document.querySelectorAll('#app-content [onclick]').forEach(el => {
+    const m = el.getAttribute('onclick').match(/^(openProductPickModal|openProductFormModal|addRecipeToList)\('([^']+)'/);
+    if (!m) return;
+    const id = m[2], card = el.tagName === 'DIV' ? el : el.closest('.rounded-2xl');
+    if (!card || card.dataset.fx) return;
+    card.dataset.fx = 1;
+    const pasos = m[1] === 'addRecipeToList' && state.recipes.find(r => r.id === id)?.pasos;
+    if (pasos) {
+      const ol = document.createElement('ol');
+      ol.className = 'text-sm list-decimal pl-5 my-2';
+      pasos.split('\n').filter(t => t.trim()).forEach(t => { const li = document.createElement('li'); li.textContent = t; ol.appendChild(li); });
+      card.querySelector('ul').after(ol);
+    }
+    if (!fxFotos[id]) return;
+    const img = document.createElement('img');
+    img.src = fxFotos[id];
+    const pequena = el.tagName === 'DIV' || m[1] === 'openProductPickModal';
+    img.style.cssText = 'object-fit:cover;border-radius:12px;margin:0 8px 8px 0;' + (pequena ? 'width:72px;height:72px' : 'width:100%;height:180px');
+    img.onclick = e => { e.stopPropagation(); openModal(`<img src="${fxFotos[id]}" style="width:100%"><button onclick="closeModal()" class="w-full py-3 font-bold">Cerrar</button>`); };
+    card.prepend(img);
+  });
+}
+const fxRender = render;
+render = function () { fxRender(); fxPintar(); };
+const fxBuscar = renderListResults;
+renderListResults = function () { fxBuscar(); fxPintar(); };
+
+exportBackupJSON = function () {
+  const fecha = new Date().toISOString().split('T')[0];
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ ...state, fotos: fxFotos })], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = `smart-life-copia-${fecha}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  state.config.lastBackupDate = fecha; state.config.changesSinceBackup = 0;
+  saveState(false); showToast('Copia descargada');
+};
+importBackupJSON = async function (event) {
+  const file = event.target.files[0]; if (!file) return;
+  try {
+    const { fotos, ...d } = JSON.parse(await file.text());
+    if (!Array.isArray(d.products) || !Array.isArray(d.stores)) throw 0;
+    if (!confirm('Se sustituirán tus datos por los de la copia. ¿Continuar?')) return;
+    const base = defaultState();
+    state = { ...base, ...d, config: { ...base.config, ...d.config } };
+    applyTheme(); saveState(false);
+    for (const [id, dato] of Object.entries(fotos || {})) await fxGuardar(id, dato);
+    render(); showToast('Copia restaurada');
+  } catch (e) { showToast('Archivo no válido'); }
+};
+
+fxDB.then(db => {
+  db.transaction('f').objectStore('f').openCursor().onsuccess = e => {
+    const c = e.target.result;
+    if (c) { fxFotos[c.key] = c.value; c.continue(); } else render();
+  };
+});
+</script>
 </body>
 </html>
