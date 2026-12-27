@@ -40,6 +40,17 @@
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#059669">
 <script>navigator.serviceWorker?.register("sw.js");</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito:wght@600;700;900&display=swap">
+<style>
+/* ESTILO1 */
+body,button,input,select,textarea{font-family:Nunito,system-ui,sans-serif}
+body{font-weight:700}
+h1,h2,h3,.font-extrabold{font-family:"Baloo 2",Nunito,sans-serif;font-weight:800}
+#app-content .h-32{text-shadow:0 2px 6px rgba(0,0,0,.35);box-shadow:0 0 18px rgba(52,211,153,.35)}
+#app-content .h-32 i{font-size:2.5rem}
+#app-content .h-32 span.font-extrabold{font-size:1.2rem;line-height:1.15}
+#modal-box .grid-cols-2>button:last-child:nth-child(odd),#app-content .grid-cols-2>button:last-child:nth-child(odd){grid-column:1/-1;justify-self:center;width:calc(50% - .375rem)}
+</style>
 </head>
 <body class="bg-slate-50 text-slate-800 dark:bg-slate-950 dark:text-slate-100 transition-colors duration-200 pb-20 md:pb-6">
 
@@ -1894,7 +1905,7 @@ const shClave = p => [p.name, p.brand, p.format].map(shNorm).join('|');
 async function shEnviar(prods, recetas, nombre) {
   const usadas = new Set(prods.flatMap(p => (p.prices || []).map(x => x.storeId)));
   const fotos = {};
-  [...prods, ...recetas].forEach(x => { if (fxFotos[x.id]) fotos[x.id] = fxFotos[x.id]; });
+  [...prods, ...recetas, ...state.stores.filter(s => usadas.has(s.id))].forEach(x => { if (fxFotos[x.id]) fotos[x.id] = fxFotos[x.id]; });
   const texto = JSON.stringify({ tipo: 'smartlife-compartir', stores: state.stores.filter(s => usadas.has(s.id)), products: prods, recipes: recetas, fotos });
   const archivo = new File([texto], nombre + '.txt', { type: 'text/plain' });
   if (navigator.canShare?.({ files: [archivo] })) {
@@ -1924,7 +1935,7 @@ async function shImportar(input) {
   d.stores.forEach(s => {
     let mia = state.stores.find(x => shNorm(x.name) === shNorm(s.name));
     if (!mia) { mia = { ...s, id: nuevoId('st-', state.stores, s.id) }; state.stores.push(mia); }
-    tiendas[s.id] = mia.id;
+    tiendas[s.id] = mia.id; const f = d.fotos?.[s.id]; if (!fxFotos[mia.id] && String(f).startsWith('data:image/')) fotos.push([mia.id, f]);
   });
   const anadirFoto = (origen, destino) => { const f = d.fotos?.[origen]; if (!fxFotos[destino] && String(f).startsWith('data:image/')) fotos.push([destino, f]); };
   d.products.forEach(p => {
@@ -2101,6 +2112,105 @@ viewInicio = function () {
 const dsBoton = (v, icono, texto) => `<button data-nav="${v}" onclick="${v === 'mas' ? 'dsMas()' : `navigate('${v}')`}" class="nav-btn flex-1 flex flex-col items-center py-1.5 text-[11px]"><i class="fa-solid ${icono} text-xl"></i><span>${texto}</span></button>`;
 document.querySelector('nav > div').innerHTML = dsBoton('inicio', 'fa-house', 'Inicio') + dsBoton('lista', 'fa-cart-shopping', 'Lista') + '<button onclick="dsCrear()" aria-label="Crear" class="mx-2 w-14 h-14 shrink-0 rounded-full bg-emerald-600 text-white text-2xl shadow-lg"><i class="fa-solid fa-plus"></i></button>' + dsBoton('recetas', 'fa-utensils', 'Recetas') + dsBoton('mas', 'fa-bars', 'Más');
 navigate(currentView);
+</script>
+<script>
+/* LISTAPDF */
+function lcLogo(s, t = 44) {
+  const base = `width:${t}px;height:${t}px;border-radius:12px;flex:none;`;
+  if (fxFotos[s.id]) return `<img src="${fxFotos[s.id]}" style="${base}object-fit:cover">`;
+  const tono = [...String(s.name)].reduce((a, c) => a + c.charCodeAt(0) * 7, 0) % 360;
+  return `<span style="${base}display:inline-flex;align-items:center;justify-content:center;background:hsl(${tono},60%,42%);color:#fff;font-weight:900;font-size:${t / 2}px">${esc(String(s.name).charAt(0).toUpperCase())}</span>`;
+}
+const lcForm = openStoreFormModal;
+openStoreFormModal = function (id = null) {
+  lcForm(id);
+  document.querySelector('#modal-box [onclick^="saveStore"]').parentNode.insertAdjacentHTML('beforebegin', fxCampo(id));
+};
+const lcSave = saveStore;
+saveStore = function (id) {
+  const antes = new Set(state.stores.map(s => s.id)), foto = fxPendiente;
+  lcSave(id);
+  const nuevo = id || state.stores.find(s => !antes.has(s.id))?.id;
+  if (nuevo && foto !== undefined) fxGuardar(nuevo, foto);
+};
+const lcRender = render;
+render = function () {
+  lcRender();
+  const c = document.getElementById('app-content');
+  const idDe = b => b.getAttribute('onclick').split("'")[1];
+  if (currentView === 'productos') {
+    c.querySelectorAll('[onclick^="openStoreFormModal(\'"]').forEach(b => {
+      const card = b.closest('.rounded-xl');
+      card.style.gap = '12px';
+      card.insertAdjacentHTML('afterbegin', lcLogo(getStore(idDe(b)), 56));
+      card.children[1].style.flex = 1;
+    });
+    c.querySelectorAll('[onclick^="openProductFormModal(\'"]').forEach(b => {
+      const card = b.closest('.rounded-2xl'), p = getProduct(idDe(b)), rejilla = card.querySelector('.grid');
+      const mejor = getBestPriceEntry(p);
+      rejilla.className = 'grid grid-cols-2 gap-2';
+      rejilla.innerHTML = [...p.prices].sort((x, y) => x.price - y.price).map(pr => {
+        const s = getStore(pr.storeId); if (!s) return '';
+        const top = Number(pr.price) === Number(mejor.price);
+        return `<div class="rounded-xl p-2 flex flex-col items-center text-center border-2 ${top ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30' : 'border-slate-200 dark:border-slate-700'}">${lcLogo(s, 48)}<span class="text-xs mt-1">${esc(s.name)}</span><span class="text-lg font-extrabold">${fmtMoney(pr.price)}</span>${top ? '<span class="text-[10px] font-bold text-emerald-600">¡Mejor precio!</span>' : ''}</div>`;
+      }).join('');
+      card.insertAdjacentHTML('beforeend', `<button class="${BOTON} mt-2" onclick="openProductPickModal('${p.id}')"><i class="fa-solid fa-cart-plus mr-2"></i>Añadir a la lista</button>`);
+    });
+  }
+  if (currentView === 'lista') {
+    c.querySelectorAll('select[onchange^="changeItemStore"]').forEach(sel => {
+      const s = getStore(sel.value);
+      if (s) sel.insertAdjacentHTML('beforebegin', lcLogo(s, 36));
+      sel.style.fontSize = '14px';
+    });
+  }
+};
+
+const lcArchivo = shReceta;
+shReceta = function (id) {
+  openModal(`<h3 class="text-lg font-extrabold mb-3">Compartir receta</h3><button class="${BOTON}" onclick="lcPDF('${id}')">PDF para WhatsApp (sin app)</button><button class="${BOTON}" onclick="lcApp('${id}')">Archivo para quien tiene la app</button><button onclick="closeModal()" class="w-full py-2 text-sm">Cancelar</button>`);
+};
+function lcApp(id) { closeModal(); lcArchivo(id); }
+async function lcPDF(id) {
+  if (!window.jspdf) return alert('No se ha podido cargar el generador de PDF. Abre la app con internet.');
+  const r = state.recipes.find(x => x.id === id);
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' });
+  let y = 20;
+  const escribir = (texto, tam = 11, negrita = false) => {
+    doc.setFontSize(tam); doc.setFont('helvetica', negrita ? 'bold' : 'normal');
+    doc.splitTextToSize(String(texto).replace(/[^\x20-\xFF\u20AC]/g, ''), 180).forEach(l => {
+      if (y > 275) { doc.addPage(); y = 20; }
+      doc.text(l, 15, y); y += tam * 0.5;
+    });
+  };
+  escribir(r.name, 20, true);
+  if (fxFotos[id]) {
+    const i = doc.getImageProperties(fxFotos[id]), k = Math.min(180 / i.width, 80 / i.height);
+    doc.addImage(fxFotos[id], 'JPEG', 15, y - 4, i.width * k, i.height * k); y += i.height * k + 4;
+  }
+  let coste = 0, parcial = false;
+  const lineas = r.ingredients.map(g => {
+    const p = getProduct(g.productId), d = p ? qtDatos(g) : g;
+    const mejor = p && getBestPriceEntry(p);
+    if (mejor) coste += g.qty * mejor.price; else parcial = true;
+    return `- ${p ? p.name : d.texto || 'Ingrediente'}: ${d.cant ? qtNum(d.cant) + ' ' + (d.uni || '') : 'al gusto'}`;
+  });
+  escribir(`Raciones: ${r.servings}   |   ${Math.round(r.kcalPerServing)} kcal por ración   |   ${Math.round(r.kcalPerServing * r.servings)} kcal en total`);
+  if (coste) escribir(`Coste estimado${parcial ? ' (parcial)' : ''}: ${fmtMoney(coste)}`);
+  y += 4; escribir('Ingredientes', 14, true); lineas.forEach(l => escribir(l));
+  y += 4; escribir('Preparación', 14, true);
+  const pasos = String(r.pasos || '').split('\n').filter(t => t.trim());
+  if (pasos.length) pasos.forEach((t, n) => escribir(`${n + 1}. ${t.trim()}`)); else escribir('Pasos no especificados.');
+  y += 8; escribir(`SMART LIFE - ${new Date().toLocaleDateString('es-ES')}`, 9);
+  const nombre = 'receta-' + (shNorm(r.name).replace(/[^a-z0-9]+/g, '-') || 'smartlife') + '.pdf';
+  const archivo = new File([doc.output('blob')], nombre, { type: 'application/pdf' });
+  closeModal();
+  if (navigator.canShare?.({ files: [archivo] })) {
+    try { await navigator.share({ files: [archivo] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  doc.save(nombre); showToast('PDF guardado en Descargas');
+}
+render();
 </script>
 </body>
 </html>
