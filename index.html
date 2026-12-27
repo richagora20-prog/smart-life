@@ -2212,5 +2212,106 @@ async function lcPDF(id) {
 }
 render();
 </script>
+<script>
+/* NUBE */
+const nbConfig = { apiKey: 'AIzaSyB4Mfd3XnCrL23tcpjrSVQa6mAepca3Q7I', authDomain: 'smart-life-b85c8.firebaseapp.com', projectId: 'smart-life-b85c8', appId: '1:178086418915:web:d4dd2287ea93514d9a28d6' };
+let nbMeta = {};
+try { nbMeta = JSON.parse(localStorage.getItem('smart_life_nube')) || {}; } catch (e) {}
+nbMeta.fotos = nbMeta.fotos || {};
+let nbUsuario = null, nbDB, nbReloj, nbCambios = 0, nbOcupado = false, nbListo = false, nbTexto = 'Sin conectar';
+const nbAnotar = () => { try { localStorage.setItem('smart_life_nube', JSON.stringify(nbMeta)); } catch (e) {} };
+function nbEstado(t) { nbTexto = t; const el = document.getElementById('nb-estado'); if (el) el.textContent = t; }
+function nbPendiente() { nbMeta.sucio = true; nbCambios++; nbAnotar(); clearTimeout(nbReloj); nbReloj = setTimeout(nbSubir, 3000); }
+const nbSave = saveState;
+saveState = function (c) { nbSave(c); nbPendiente(); };
+const nbFoto = fxGuardar;
+fxGuardar = async function (id, dato) { await nbFoto(id, dato); nbMeta.fotos[id] = 1; nbPendiente(); };
+const nbDoc = n => nbDB.doc(`users/${nbUsuario.uid}/data/${n}`);
+const nbFotoDoc = id => nbDB.doc(`users/${nbUsuario.uid}/fotos/${id}`);
+async function nbSubir() {
+  if (!nbUsuario || !nbListo || nbOcupado || !nbMeta.sucio || window.soloLectura) return;
+  if (!navigator.onLine) return nbEstado('Sin conexión: se subirá después');
+  nbOcupado = true;
+  const inicio = nbCambios;
+  try {
+    nbEstado('Subiendo...');
+    const actual = (await nbDoc('estado').get({ source: 'server' })).data();
+    if (actual && actual.ts > (nbMeta.ts || 0)) { nbOcupado = false; return nbComparar(); }
+    const hoy = new Date().toDateString();
+    if (actual && nbMeta.dia !== hoy) { await nbDoc('anterior').set(actual); nbMeta.dia = hoy; }
+    for (const id of Object.keys(nbMeta.fotos)) {
+      if (fxFotos[id]) await nbFotoDoc(id).set({ d: fxFotos[id] }); else await nbFotoDoc(id).delete();
+      delete nbMeta.fotos[id]; nbAnotar();
+    }
+    const ts = Date.now();
+    await nbDoc('estado').set({ json: JSON.stringify(state), ts });
+    nbMeta.ts = ts; nbMeta.sucio = nbCambios !== inicio; nbAnotar();
+    nbEstado('Guardado en la nube: ' + new Date(ts).toLocaleString('es-ES'));
+  } catch (e) { nbEstado('No se ha podido subir (' + (e.code || e.message) + ')'); }
+  nbOcupado = false;
+  if (nbMeta.sucio) { clearTimeout(nbReloj); nbReloj = setTimeout(nbSubir, 15000); }
+}
+async function nbBajar(doc) {
+  const d = JSON.parse(doc.json);
+  if (!Array.isArray(d.products) || !Array.isArray(d.stores)) throw new Error('copia no válida');
+  nbEstado('Recuperando datos y fotos...');
+  const fotos = await nbDB.collection(`users/${nbUsuario.uid}/fotos`).get({ source: 'server' });
+  for (const f of fotos.docs) await nbFoto(f.id, f.data().d);
+  const base = defaultState();
+  state = { ...base, ...d, config: { ...base.config, ...d.config } };
+  nbSave(false);
+  nbMeta.ts = doc.ts; nbMeta.sucio = false; nbMeta.fotos = {}; nbAnotar();
+  applyTheme(); render();
+  nbEstado('Datos recuperados de la nube');
+}
+function nbMarcarTodo() { Object.keys(fxFotos).forEach(id => nbMeta.fotos[id] = 1); nbPendiente(); }
+async function nbComparar() {
+  if (!nbUsuario) return;
+  try {
+    const nube = (await nbDoc('estado').get({ source: 'server' })).data();
+    const conocido = nbMeta.uid === nbUsuario.uid && nbMeta.ts;
+    if (!nube) { nbMeta.uid = nbUsuario.uid; nbMeta.ts = 0; nbListo = true; nbMarcarTodo(); return; }
+    if (conocido && nube.ts <= nbMeta.ts) { nbListo = true; nbEstado('Copia al día'); return nbSubir(); }
+    if (conocido && !nbMeta.sucio) { await nbBajar(nube); nbListo = true; return; }
+    if (confirm(`Hay una copia en la nube del ${new Date(nube.ts).toLocaleString('es-ES')}.\n\nACEPTAR: recuperarla en este móvil.\nCANCELAR: ver otras opciones.`)) {
+      await nbBajar(nube); nbMeta.uid = nbUsuario.uid; nbAnotar(); nbListo = true;
+    } else if (confirm('¿SOBRESCRIBIR la copia de la nube con los datos de ESTE móvil?')) {
+      await nbDoc('anterior').set(nube);
+      nbMeta.uid = nbUsuario.uid; nbMeta.ts = nube.ts; nbListo = true; nbMarcarTodo();
+    } else { nbListo = false; nbEstado('Sincronización en pausa: no se ha cambiado nada'); }
+  } catch (e) { nbEstado('No se puede leer la nube (' + (e.code || e.message) + ')'); }
+}
+async function nbRecuperarAnterior() {
+  try {
+    const a = (await nbDoc('anterior').get({ source: 'server' })).data();
+    if (!a) return alert('Todavía no hay copia anterior.');
+    if (!confirm(`¿Sustituir los datos por la copia del ${new Date(a.ts).toLocaleString('es-ES')}?`)) return;
+    const ultimo = nbMeta.ts;
+    await nbBajar(a); nbMeta.ts = ultimo; nbListo = true; nbPendiente();
+  } catch (e) { alert('No se ha podido recuperar.'); }
+}
+function nbEntrar() {
+  if (!window.firebase?.auth) return alert('Necesitas conexión. Cierra y abre la app.');
+  firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e => alert('No se ha podido entrar: ' + e.code));
+}
+function nbSalir() { firebase.auth().signOut(); }
+const nbRender = render;
+render = function () {
+  nbRender();
+  if (currentView !== 'config') return;
+  document.getElementById('app-content').insertAdjacentHTML('afterbegin', `<div class="${CAJA}"><h3 class="font-bold text-base mb-1">☁️ Copia en la nube</h3><p class="text-xs mb-1">${nbUsuario ? esc(nbUsuario.email) : ''}</p><p id="nb-estado" class="text-xs mb-3">${esc(nbTexto)}</p>${nbUsuario ? `<button class="${BOTON}" onclick="nbListo ? (nbPendiente(), nbSubir()) : nbComparar()">Sincronizar ahora</button><button class="w-full py-2 text-sm" onclick="nbRecuperarAnterior()">Recuperar copia anterior</button><button class="w-full py-2 text-sm text-rose-600" onclick="nbSalir()">Cerrar sesión</button>` : `<button class="${BOTON}" onclick="nbEntrar()">Entrar con Google</button>`}</div>`);
+};
+window.addEventListener('online', () => nbListo ? nbSubir() : nbComparar());
+document.addEventListener('visibilitychange', () => { if (!document.hidden && nbListo) nbMeta.sucio ? nbSubir() : nbComparar(); else if (document.hidden) nbSubir(); });
+(async () => {
+  try {
+    for (const m of ['app', 'auth', 'firestore']) await new Promise((ok, mal) => { const s = document.createElement('script'); s.src = `https://www.gstatic.com/firebasejs/10.12.2/firebase-${m}-compat.js`; s.onload = ok; s.onerror = mal; document.head.appendChild(s); });
+    firebase.initializeApp(nbConfig);
+    nbDB = firebase.firestore();
+    await new Promise(ok => { const ver = () => Object.keys(fxFotos).length ? ok() : setTimeout(ok, 1500); setTimeout(ver, 500); });
+    firebase.auth().onAuthStateChanged(u => { nbUsuario = u; nbListo = false; nbEstado(u ? 'Conectando...' : 'Sin conectar'); render(); if (u) nbComparar(); });
+  } catch (e) { nbEstado('Sin conexión con la nube'); }
+})();
+</script>
 </body>
 </html>
