@@ -2062,5 +2062,45 @@ render = function () {
   });
 };
 </script>
+<script>
+/* DISENO1 */
+const dsNueva = createNewEmptyList;
+createNewEmptyList = function () {
+  if (state.activeList.items.length && !confirm('La lista activa se vaciará. ¿Crear una nueva?')) return;
+  dsNueva();
+};
+function dsIr(v) { closeModal(); navigate(v); }
+const dsOpcion = (icono, color, texto, accion) => `<button onclick="${accion}" class="${color} text-white rounded-2xl p-4 font-bold text-sm flex flex-col items-center gap-2"><i class="fa-solid ${icono} text-2xl"></i>${texto}</button>`;
+function dsMenu(titulo, botones) {
+  openModal(`<h3 class="text-lg font-extrabold mb-3">${titulo}</h3><div class="grid grid-cols-2 gap-3">${botones.join('')}</div><button onclick="closeModal()" class="w-full py-3 mt-2 text-sm font-bold">Cerrar</button>`);
+}
+function dsCrear() {
+  dsMenu('Crear', [
+    dsOpcion('fa-cart-plus', 'bg-emerald-600', 'Nueva lista', 'closeModal(); createNewEmptyList()'),
+    dsOpcion('fa-tag', 'bg-indigo-600', 'Nuevo producto', "prodTab='catalog'; dsIr('productos'); openProductFormModal()"),
+    dsOpcion('fa-utensils', 'bg-orange-500', 'Nueva receta', "dsIr('recetas'); formRec()")
+  ]);
+}
+function dsMas() {
+  dsMenu('Más', [['productos', 'fa-tags', 'bg-indigo-600', 'Productos'], ['guardadas', 'fa-folder-open', 'bg-blue-600', 'Guardadas'], ['favoritos', 'fa-star', 'bg-amber-500', 'Favoritos'], ['despensa', 'fa-jar', 'bg-rose-500', 'Despensa'], ['nutricion', 'fa-heart-pulse', 'bg-teal-600', 'Nutrición'], ['estadisticas', 'fa-chart-pie', 'bg-purple-600', 'Estadísticas'], ['config', 'fa-gear', 'bg-slate-600', 'Configuración']].map(([v, i, c, t]) => dsOpcion(i, c, t, `dsIr('${v}')`)));
+}
+viewInicio = function () {
+  const s = getListSummary();
+  const presupuesto = Number(state.config.monthlyGroceryBudget) || 0;
+  const pct = presupuesto ? Math.min(100, s.total / presupuesto * 100) : 0;
+  const caducan = state.pantry.filter(i => i.expiry && (new Date(i.expiry) - Date.now()) / 86400000 <= 7).length;
+  const mosaico = (v, icono, color, titulo, sub) => `<button onclick="navigate('${v}')" class="bg-gradient-to-br ${color} text-white rounded-3xl p-4 h-32 flex flex-col items-center justify-center text-center shadow-md"><i class="fa-solid ${icono} text-3xl mb-2"></i><span class="font-extrabold">${titulo}</span><span class="text-[11px] opacity-90">${sub}</span></button>`;
+  return `<div class="space-y-4">
+    <h2 class="text-2xl font-extrabold">¡Hola! 👋</h2>
+    <div class="bg-gradient-to-br from-emerald-600 to-teal-700 rounded-3xl p-5 text-white shadow-md text-center"><p class="text-xl font-extrabold mb-4">Empieza tu compra de forma rápida y consciente</p><button onclick="createNewEmptyList()" class="w-full py-4 rounded-2xl bg-white text-emerald-700 font-extrabold"><i class="fa-solid fa-cart-plus mr-2"></i>CREAR NUEVA LISTA</button></div>
+    <div class="grid grid-cols-2 gap-3">${mosaico('lista', 'fa-cart-shopping', 'from-emerald-500 to-emerald-700', 'Lista activa', state.activeList.items.length + ' productos')}${mosaico('guardadas', 'fa-folder-open', 'from-blue-500 to-blue-700', 'Mis listas', state.savedLists.length + ' guardadas')}${mosaico('productos', 'fa-tags', 'from-indigo-500 to-purple-700', 'Productos y precios', 'Comparar tiendas')}${mosaico('recetas', 'fa-utensils', 'from-orange-400 to-orange-600', 'Recetas y menús', state.recipes.length + ' recetas')}${mosaico('favoritos', 'fa-star', 'from-amber-400 to-amber-600', 'Favoritos', 'Tus habituales')}${mosaico('despensa', 'fa-jar', 'from-rose-400 to-rose-600', 'Despensa', caducan + ' caducan pronto')}</div>
+    <button onclick="navigate('estadisticas')" class="w-full text-left bg-white dark:bg-slate-900 rounded-3xl p-4 border border-slate-200 dark:border-slate-800"><div class="flex justify-between"><div><p class="text-xs text-slate-500">Presupuesto restante</p><p class="text-2xl font-extrabold ${s.remaining < 0 ? 'text-rose-600' : 'text-emerald-600'}">${fmtMoney(s.remaining)}</p></div><div class="text-right"><p class="text-xs text-slate-500">Lista seleccionada</p><p class="text-2xl font-extrabold">${fmtMoney(s.total)}</p></div></div><div class="h-3 mt-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden"><div class="h-full ${s.remaining < 0 ? 'bg-rose-500' : 'bg-emerald-500'}" style="width:${pct}%"></div></div></button>
+    ${state.recipes.length ? `<div><h3 class="font-extrabold mb-2">Tus recetas</h3><div class="flex gap-3 overflow-x-auto hide-scrollbar">${state.recipes.map(r => `<button onclick="navigate('recetas')" class="shrink-0 w-40 rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">${fxFotos[r.id] ? `<img src="${fxFotos[r.id]}" class="w-full h-28 object-cover">` : '<div class="h-28 flex items-center justify-center text-4xl bg-orange-100">🍽️</div>'}<p class="p-2 text-xs font-bold">${esc(r.name)}</p></button>`).join('')}</div></div>` : ''}
+  </div>`;
+};
+const dsBoton = (v, icono, texto) => `<button data-nav="${v}" onclick="${v === 'mas' ? 'dsMas()' : `navigate('${v}')`}" class="nav-btn flex-1 flex flex-col items-center py-1.5 text-[11px]"><i class="fa-solid ${icono} text-xl"></i><span>${texto}</span></button>`;
+document.querySelector('nav > div').innerHTML = dsBoton('inicio', 'fa-house', 'Inicio') + dsBoton('lista', 'fa-cart-shopping', 'Lista') + '<button onclick="dsCrear()" aria-label="Crear" class="mx-2 w-14 h-14 shrink-0 rounded-full bg-emerald-600 text-white text-2xl shadow-lg"><i class="fa-solid fa-plus"></i></button>' + dsBoton('recetas', 'fa-utensils', 'Recetas') + dsBoton('mas', 'fa-bars', 'Más');
+navigate(currentView);
+</script>
 </body>
 </html>
