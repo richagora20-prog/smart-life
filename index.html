@@ -1937,7 +1937,7 @@ async function shImportar(input) {
   });
   d.recipes.forEach(r => {
     if (state.recipes.some(x => shNorm(x.name) === shNorm(r.name))) return;
-    const copia = { ...r, id: nuevoId('rec-', state.recipes, r.id), servings: Number(r.servings) || 1, kcalPerServing: Number(r.kcalPerServing) || 0, ingredients: r.ingredients.filter(g => prods[g.productId]).map(g => ({ productId: prods[g.productId], qty: Number(g.qty) || 1 })) };
+    const copia = { ...r, id: nuevoId('rec-', state.recipes, r.id), servings: Number(r.servings) || 1, kcalPerServing: Number(r.kcalPerServing) || 0, ingredients: r.ingredients.filter(g => !g.productId || prods[g.productId]).map(g => ({ ...g, productId: g.productId ? prods[g.productId] : null, qty: Number(g.qty) || 0 })) };
     state.recipes.push(copia); nr++;
     anadirFoto(r.id, copia.id);
   });
@@ -1961,6 +1961,105 @@ render = function () {
   if (currentView === 'productos' && prodTab === 'catalog') {
     c.insertAdjacentHTML('afterbegin', `<button class="${BOTON}" onclick="shEnviar(state.products, [], 'productos-smartlife')">Compartir mis productos</button>` + shImportBoton);
   }
+};
+</script>
+<script>
+/* CANTIDADES */
+function qtEnvase(p) {
+  const m = String(p?.format || '').toLowerCase().replace(/,/g, '.').match(/(?:(\d+)\s*x\s*)?(\d+(?:\.\d+)?)\s*(kg|gr|g|ml|cl|litros|litro|l|unidades|unidad|uds|ud)\b/);
+  if (!m) return null;
+  const u = m[3], n = Number(m[2]) * Number(m[1] || 1);
+  if (u === 'kg') return { n: n * 1000, u: 'g' };
+  if (u === 'g' || u === 'gr') return { n, u: 'g' };
+  if (u === 'ml') return { n, u: 'ml' };
+  if (u === 'cl') return { n: n * 10, u: 'ml' };
+  if (u[0] === 'l') return { n: n * 1000, u: 'ml' };
+  return { n, u: 'ud' };
+}
+const qtNum = n => String(+Number(n).toFixed(2)).replace('.', ',');
+function qtDatos(g) {
+  if (g.cant !== undefined) return g;
+  const e = qtEnvase(getProduct(g.productId));
+  return { ...g, cant: e ? +(g.qty * e.n).toFixed(2) : g.qty, uni: e ? e.u : 'envase' };
+}
+const qtUnidades = (lista, sel) => lista.map(u => `<option value="${u}" ${u === sel ? 'selected' : ''}>${u || 'al gusto'}</option>`).join('');
+function qtUnidadDe(sel) { sel.closest('.ing').querySelector('.qt-u').value = qtEnvase(getProduct(sel.value))?.u || 'envase'; }
+filaIng = function (g) {
+  g = g && typeof g === 'object' ? g : {};
+  const libre = g.productId === null;
+  if (!libre && !g.productId) g = { productId: state.products[0]?.id, cant: '', uni: qtEnvase(state.products[0])?.u || 'envase' };
+  const d = libre ? g : qtDatos(g);
+  const nombre = libre ? `<input class="qt-t ${CAMPO}" value="${esc(d.texto)}" placeholder="Ingrediente (sal, especias...)">` : `<select class="qt-p ${CAMPO}" onchange="qtUnidadDe(this)">${opciones(state.products, d.productId)}</select>`;
+  return `<div class="ing border-b border-slate-200 mb-2" data-libre="${libre ? 1 : ''}">${nombre}<div class="flex gap-2"><input type="number" step="any" inputmode="decimal" class="qt-c ${CAMPO}" value="${d.cant || ''}" placeholder="Cantidad"><select class="qt-u ${CAMPO}">${qtUnidades(libre ? ['', 'g', 'ml', 'ud'] : ['g', 'ml', 'ud', 'envase'], d.uni)}</select><button type="button" class="px-2 mb-2" onclick="this.closest('.ing').remove()">✕</button></div></div>`;
+};
+function qtAnadir(g) { document.getElementById('rc-i').insertAdjacentHTML('beforeend', filaIng(g)); }
+const qtForm = formRec;
+formRec = function (i = -1) {
+  qtForm(i);
+  const zona = document.getElementById('rc-i');
+  if (!zona) return;
+  zona.previousElementSibling.textContent = 'Ingredientes (cantidad total de la receta)';
+  zona.nextElementSibling.insertAdjacentHTML('afterend', `<button type="button" class="text-sm mb-3 ml-3" onclick="qtAnadir({productId:null})">+ Solo texto</button><button type="button" class="text-sm font-bold mb-3 ml-3 text-brand-700" onclick="document.getElementById('qt-nuevo').hidden=false">+ Nuevo producto</button><div id="qt-nuevo" hidden class="${CAJA}"><p class="font-bold text-sm mb-2">Nuevo producto</p>${[['n', 'Nombre'], ['m', 'Marca'], ['c', 'Categoría'], ['f', 'Formato (ej: 1 kg, 750 ml, 6 uds)'], ['v', 'Valoración 1-10'], ['o', 'Nota calidad/precio']].map(([k, t]) => `<input id="qt-${k}" placeholder="${t}" class="${CAMPO}">`).join('')}<p class="text-xs mb-1">Precios (opcional)</p>${state.stores.map(s => `<label class="text-xs">${esc(s.name)}<input type="number" step="0.01" data-qp="${s.id}" class="${CAMPO}"></label>`).join('')}<button type="button" class="${BOTON}" onclick="qtCrear()">Guardar y añadir a la receta</button><button type="button" class="w-full text-sm" onclick="document.getElementById('qt-nuevo').hidden=true">Cancelar</button></div>`);
+};
+function qtCrear() {
+  const v = k => document.getElementById('qt-' + k).value.trim();
+  if (!v('n')) return showToast('Escribe el nombre');
+  const e = qtEnvase({ format: v('f') });
+  if (!e) return showToast('Escribe el formato: 1 kg, 500 g, 1 L, 6 uds');
+  if (state.products.some(p => p.name.toLowerCase() === v('n').toLowerCase() && (p.brand || '').toLowerCase() === v('m').toLowerCase())) return showToast('Ese producto ya existe: elígelo en la lista');
+  const hoy = new Date().toISOString().split('T')[0];
+  const p = { id: 'p-' + Date.now(), name: v('n'), brand: v('m'), category: v('c') || 'Otros', format: v('f'), rating: Number(v('v')) || 8, note: v('o'), prices: [...document.querySelectorAll('[data-qp]')].filter(x => x.value !== '').map(x => ({ storeId: x.dataset.qp, price: Number(x.value), date: hoy })) };
+  state.products.push(p); saveState();
+  document.querySelectorAll('.qt-p').forEach(s => { const a = s.value; s.innerHTML = opciones(state.products, a); });
+  qtAnadir({ productId: p.id, cant: '', uni: e.u });
+  document.querySelectorAll('#qt-nuevo input').forEach(x => x.value = '');
+  document.getElementById('qt-nuevo').hidden = true;
+  showToast('Producto creado: indica la cantidad');
+}
+guardarRec = function (i) {
+  const v = id => document.getElementById(id).value.trim();
+  const ingredients = [];
+  for (const d of document.querySelectorAll('#rc-i .ing')) {
+    const cant = Number(d.querySelector('.qt-c').value) || 0, uni = d.querySelector('.qt-u').value;
+    if (d.dataset.libre) {
+      const texto = d.querySelector('.qt-t').value.trim();
+      if (texto) ingredients.push({ productId: null, texto, cant, uni, qty: 0 });
+      continue;
+    }
+    const p = getProduct(d.querySelector('.qt-p').value), e = qtEnvase(p);
+    if (cant <= 0) return alert(`Pon la cantidad de ${p.name}`);
+    if (uni !== 'envase' && e?.u !== uni) return alert(`${p.name}: su formato es "${p.format}", que no permite calcular en ${uni}. Elige otra unidad o corrige el formato en Productos.`);
+    ingredients.push({ productId: p.id, cant, uni, qty: uni === 'envase' ? cant : cant / e.n });
+  }
+  if (!v('rc-n') || !ingredients.length) return showToast('Falta el nombre o los ingredientes');
+  const r = { ...(state.recipes[i] || {}), id: state.recipes[i]?.id || 'rec-' + Date.now(), name: v('rc-n'), servings: Number(v('rc-s')) || 1, kcalPerServing: Number(v('rc-k')) || 0, ingredients, pasos: v('fx-pasos') };
+  const foto = fxPendiente;
+  if (i < 0) state.recipes.push(r); else state.recipes[i] = r;
+  fin('Receta guardada');
+  if (foto !== undefined) fxGuardar(r.id, foto);
+};
+scaleRecipe = function (i, delta) {
+  const r = state.recipes[i], n = Math.max(1, r.servings + delta), k = n / r.servings;
+  r.ingredients.forEach(g => { g.qty *= k; if (g.cant) g.cant *= k; });
+  r.servings = n; saveState(); render();
+};
+const qtRender = render;
+render = function () {
+  qtRender();
+  if (currentView !== 'recetas') return;
+  document.querySelectorAll('#app-content [onclick^="addRecipeToList"]').forEach(b => {
+    const r = state.recipes.find(x => x.id === b.getAttribute('onclick').split("'")[1]);
+    const ul = b.parentNode.querySelector('ul');
+    ul.textContent = '';
+    r.ingredients.forEach(g => {
+      const d = g.productId === null ? g : qtDatos(g), p = getProduct(g.productId);
+      if (g.productId !== null && !p) return;
+      const li = document.createElement('li');
+      const cantidad = d.cant ? `${qtNum(d.cant)} ${d.uni}` : 'al gusto';
+      li.textContent = `${p ? p.name : d.texto}: ${cantidad}`;
+      ul.appendChild(li);
+    });
+  });
 };
 </script>
 </body>
