@@ -2450,5 +2450,85 @@ render = function () {
 };
 render();
 </script>
+<script>
+/* V3 */
+const v3Admin = 'richagora2.0@gmail.com';
+const v3EsAdmin = () => nbUsuario?.email === v3Admin;
+const v3Doc = () => nbDB.doc('catalogo/comun');
+const v3Hoy = () => new Date().toISOString().split('T')[0];
+async function v3Publicar() {
+  if (!v3EsAdmin()) return;
+  if (!navigator.onLine) return alert('Sin conexión.');
+  if (!confirm(`Se publicarán ${state.products.length} productos y ${state.stores.length} supermercados, con sus precios, notas y fotos, para TODOS los que tengan la app. ¿Continuar?`)) return;
+  let hechas = {};
+  try { hechas = JSON.parse(localStorage.getItem('smart_life_publicadas')) || {}; } catch (e) {}
+  try {
+    showToast('Publicando...');
+    const conFoto = [];
+    for (const x of [...state.stores, ...state.products]) {
+      const f = fxFotos[x.id]; if (!f) continue;
+      conFoto.push(x.id);
+      const marca = f.length + ':' + f.slice(-24);
+      if (hechas[x.id] !== marca) { await v3Doc().collection('fotos').doc(x.id).set({ d: f }); hechas[x.id] = marca; localStorage.setItem('smart_life_publicadas', JSON.stringify(hechas)); }
+    }
+    const ts = Date.now();
+    await v3Doc().set({ json: JSON.stringify({ stores: state.stores, products: state.products, fotos: conFoto }), ts });
+    await nbDB.doc('catalogo/version').set({ ts });
+    state.config.catalogoTs = ts; saveState();
+    alert('Catálogo común actualizado. Los demás lo recibirán al abrir la app.');
+  } catch (e) { alert('No se ha podido publicar (' + (e.code || e.message) + '). Revisa las reglas de Firebase.'); }
+}
+async function v3Recibir(avisar) {
+  if (!nbDB || window.soloLectura || v3EsAdmin()) return;
+  try {
+    const v = (await nbDB.doc('catalogo/version').get({ source: 'server' })).data();
+    if (!v || v.ts <= (state.config.catalogoTs || 0)) { if (avisar) showToast('Ya tienes el último catálogo'); return; }
+    const d = JSON.parse((await v3Doc().get({ source: 'server' })).data().json, (k, x) => typeof x === 'string' ? x.replace(/[<>"`]/g, '') : x);
+    const libre = (lista, id) => /^[\w-]+$/.test(id) && !lista.some(y => y.id === id) ? id : 'c-' + Date.now() + '-' + Math.floor(Math.random() * 1e6);
+    const tiendas = {}, pendientes = [];
+    d.stores.forEach(s => {
+      let m = state.stores.find(y => shNorm(y.name) === shNorm(s.name));
+      if (!m) { m = { ...s, id: libre(state.stores, s.id) }; state.stores.push(m); }
+      tiendas[s.id] = m.id;
+      if (d.fotos.includes(s.id) && !fxFotos[m.id]) pendientes.push([s.id, m.id]);
+    });
+    d.products.forEach(p => {
+      const precios = p.prices.filter(x => tiendas[x.storeId]).map(x => ({ storeId: tiendas[x.storeId], price: Number(x.price) || 0, date: x.date || v3Hoy() }));
+      let m = state.products.find(y => shClave(y) === shClave(p));
+      if (!m) { m = { ...p, id: libre(state.products, p.id), prices: precios }; state.products.push(m); }
+      else precios.forEach(x => {
+        const i = m.prices.findIndex(y => y.storeId === x.storeId);
+        if (i < 0) m.prices.push(x); else if (x.date >= (m.prices[i].date || '')) m.prices[i] = x;
+      });
+      if (d.fotos.includes(p.id) && !fxFotos[m.id]) pendientes.push([p.id, m.id]);
+    });
+    for (const [origen, destino] of pendientes) {
+      const f = (await v3Doc().collection('fotos').doc(origen).get()).data()?.d;
+      if (String(f).startsWith('data:image/')) await fxGuardar(destino, f);
+    }
+    state.config.catalogoTs = v.ts; saveState(); render();
+    showToast('Precios actualizados desde el catálogo común');
+  } catch (e) { if (avisar) alert('No se ha podido leer el catálogo (' + (e.code || e.message) + ')'); }
+}
+const v3Render = render;
+render = function () {
+  v3Render();
+  if (currentView !== 'config') return;
+  document.getElementById('app-content').insertAdjacentHTML('afterbegin', `<div class="${CAJA}"><h3 class="font-bold text-base mb-2">🛍️ Catálogo común</h3>${v3EsAdmin() ? `<button class="${BOTON}" onclick="v3Publicar()">Actualizar catálogo común</button>` : `<button class="${BOTON}" onclick="v3Recibir(true)">Buscar precios nuevos</button>`}</div>`);
+};
+function v3Bienvenida() {
+  if (nbUsuario || localStorage.getItem('smart_life_bienvenida') || !window.firebase?.auth) return;
+  localStorage.setItem('smart_life_bienvenida', '1');
+  openModal(`<h3 class="text-xl font-extrabold mb-2 text-center">¡Bienvenido a Smart Life!</h3><p class="text-sm mb-4 text-center">Entra con Google una sola vez y tus datos quedarán guardados aunque cambies de móvil.</p><button class="${BOTON}" onclick="closeModal(); nbEntrar()">Entrar con Google</button><button onclick="closeModal()" class="w-full py-2 text-sm">Ahora no</button>`);
+}
+let v3Intentos = 0;
+function v3Arrancar() {
+  if ((!nbDB || (nbUsuario && !nbListo)) && v3Intentos++ < 20) return setTimeout(v3Arrancar, 1000);
+  v3Bienvenida();
+  if (!nbUsuario || nbListo) v3Recibir(false);
+}
+setTimeout(v3Arrancar, 4000);
+render();
+</script>
 </body>
 </html>
